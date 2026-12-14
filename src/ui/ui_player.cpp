@@ -225,6 +225,22 @@ bool PlayerGui::update_state(PadState &pad, HidTouchScreenState &touch) {
             chapter += 1;
             this->lmpv.set_property_async("chapter", chapter);
         }
+
+        // Left-stick seek-bar remap (horizontal hold only): remapVideoButtons
+        // moves StickLRight/StickLLeft to the Up/Down buttons, so those bits
+        // carry the stick directions here.
+        //   StickLRight (Up):   hidden -> open the seek bar; visible -> next control.
+        //   StickLLeft  (Down): visible -> close the seek bar.
+        if (HidNpadJoyHoldType_Horizontal == holdType) {
+            if (down & HidNpadButton_Up) {
+                if (this->seek_bar.is_visible)
+                    this->seek_bar.select_next_control();
+                else
+                    this->seek_bar.begin_visible();
+            }
+            if (down & HidNpadButton_Down && this->seek_bar.is_visible)
+                this->seek_bar.end_visible();
+        }
     }
 
     const auto screensotButtonsMask =
@@ -620,21 +636,34 @@ void SeekBar::render() {
     if (ImGui::ImageButton("##playpause", img_handle, ImVec2(img_size, img_size),
             ImVec2(0, 0), ImVec2(1, 1), ImVec4(0, 0, 0, 0), tint_col))
         this->lmpv.set_property_async("pause", int(!this->pause));
-    if (this->is_appearing) {
-        imctx.NavWindow = imctx.CurrentWindow;
-        ImGui::SetNavID(ImGui::GetItemID(), imctx.NavLayer, 0, ImRect());
-    }
+    auto ctrl_id_play = ImGui::GetItemID();
 
     ImGui::SameLine();
     if (ImGui::ImageButton("##previousbtn", ImGui::deko3d::makeTextureID(this->previous_texture.handle, true),
             ImVec2{img_size, img_size}, ImVec2(0, 0), ImVec2(1, 1), ImVec4(0, 0, 0, 0), tint_col)) {
         this->playlist.prev(lmpv);
     }
+    auto ctrl_id_prev = ImGui::GetItemID();
 
     ImGui::SameLine();
     if (ImGui::ImageButton("##nextbtn",     ImGui::deko3d::makeTextureID(this->next_texture.handle,     true),
             ImVec2{img_size, img_size}, ImVec2(0, 0), ImVec2(1, 1), ImVec4(0, 0, 0, 0), tint_col)) {
         this->playlist.next(lmpv);
+    }
+    auto ctrl_id_next = ImGui::GetItemID();
+
+    // Keep the nav focus on the selected playback control button; A activates it.
+    // The selection resets to play/pause whenever the bar opens and is cycled by
+    // the left-stick remap (horizontal hold) in PlayerGui::update_state.
+    {
+        ImGuiID nav_ctrl_id = ctrl_id_play;
+        if (this->selected_control == 1)
+            nav_ctrl_id = ctrl_id_prev;
+        else if (this->selected_control == 2)
+            nav_ctrl_id = ctrl_id_next;
+
+        imctx.NavWindow = imctx.CurrentWindow;
+        ImGui::SetNavID(nav_ctrl_id, imctx.NavLayer, 0, ImRect());
     }
 
     ImGui::SameLine(); ImGui::SetCursorPosY(win_cursor.y);

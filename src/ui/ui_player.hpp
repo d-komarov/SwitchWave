@@ -150,7 +150,22 @@ class SeekBar final: public Widget {
         inline void begin_visible() {
             if (!this->is_appearing)
                 this->visible_start = std::chrono::system_clock::now();
+            if (!this->is_visible)
+                this->selected_control = 0;
             this->is_visible = true;
+        }
+
+        // Hide the bar immediately (stick-remap close).
+        inline void end_visible() {
+            this->is_visible = false;
+            this->fadeio_alpha = 0.0f;
+        }
+
+        // Move the selection to the next playback control button
+        // (play/pause -> previous -> next -> play/pause) and keep the bar alive.
+        inline void select_next_control() {
+            this->selected_control = (this->selected_control + 1) % 3;
+            this->begin_visible();
         }
 
         inline const ChapterInfo *get_current_chapter() const {
@@ -187,6 +202,7 @@ class SeekBar final: public Widget {
 
         bool  is_appearing = false;
         float fadeio_alpha = 0.0f;
+        int   selected_control = 0;  // 0 = play/pause, 1 = previous, 2 = next
 
         Renderer::Texture play_texture, pause_texture, previous_texture, next_texture;
 };

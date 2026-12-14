@@ -15,6 +15,7 @@
 // You should have received a copy of the GNU General Public License
 // along with SwitchWave.  If not, see <http://www.gnu.org/licenses/>.
 
+#include <bit>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -23,6 +24,7 @@
 #include <optional>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 #include <switch.h>
 
@@ -206,30 +208,62 @@ void apply_pending_ums_changes(sw::Context &context) {
     }
 }
 
-constexpr unsigned int swapBits(unsigned int n, unsigned int p1, unsigned int p2) {
-    // Extract the bits at positions p1 and p2 and check if they differ
-    if (((n >> p1) & 1) != ((n >> p2) & 1)) {
-        // Create a mask for both positions
-        unsigned int mask = (1U << p1) | (1U << p2);
-        // Toggle the bits using XOR
-        n ^= mask;
-    }
-    return n;
+constexpr unsigned buttonBit(HidNpadButton b) {
+    return std::countr_zero(static_cast<unsigned long>(b));
 }
 
-constexpr unsigned int copyBit(unsigned int val, int pos, int from) {
-    // 1U creates an unsigned integer 1, then shifts it left by 'pos' positions
+constexpr u64 copyBit(u64 val, unsigned pos, unsigned from) {
+    // 1ULL creates an unsigned long long 1, then shifts it left by 'pos' positions
     // The bitwise OR (|) copies a bit if it exists in either operand
-    return (val & ~(1U << pos)) | (static_cast<unsigned int>((val >> from) & 1U) << pos);
+    return (val & ~(1ULL << pos)) | (((val >> from) & 1ULL) << pos);
 }
 
-constexpr unsigned int moveBit(unsigned int val, int pos, int from) {
-    return copyBit(val, pos, from) ^ (1u << from);
+constexpr u64 moveBit(u64 val, unsigned pos, unsigned from) {
+    return copyBit(val, pos, from) & ~(1ULL << from);
+}
+
+// (orig, dest) button pairs for horizontal Joy-Con hold: the d-pad and left
+// stick directions act rotated by 90 degrees. Order matters: the d-pad to
+// face button pairs must run before the stick to d-pad pairs, because the
+// stick destinations (bits 12-15) reuse the d-pad source bits.
+constexpr std::pair<HidNpadButton, HidNpadButton> kHorizontalRemap[] = {
+    { HidNpadButton_Right,       HidNpadButton_X },
+    { HidNpadButton_Down,        HidNpadButton_A },
+    { HidNpadButton_Left,        HidNpadButton_B },
+    { HidNpadButton_Up,          HidNpadButton_Y },
+    { HidNpadButton_StickLRight, HidNpadButton_Up },
+    { HidNpadButton_StickLDown,  HidNpadButton_Right },
+    { HidNpadButton_StickLLeft,  HidNpadButton_Down },
+    { HidNpadButton_StickLUp,    HidNpadButton_Left },
+};
+
+// Menu: copy semantics - the original bits are kept (the d-pad bits get
+// overwritten by the stick values where they overlap).
+constexpr u64 remapMenuButtons(u64 buttons) {
+    for (auto [orig, dest] : kHorizontalRemap)
+        buttons = copyBit(buttons, buttonBit(dest), buttonBit(orig));
+    return buttons;
+}
+
+// Playback: move semantics, plus the shoulder buttons SL/SR mapped to ZL/ZR.
+constexpr u64 remapVideoButtons(u64 buttons) {
+    for (auto [orig, dest] : kHorizontalRemap)
+        buttons = moveBit(buttons, buttonBit(dest), buttonBit(orig));
+    buttons = moveBit(buttons, buttonBit(HidNpadButton_ZL), buttonBit(HidNpadButton_LeftSL));
+    buttons = moveBit(buttons, buttonBit(HidNpadButton_ZR), buttonBit(HidNpadButton_LeftSR));
+    return buttons;
 }
 
 static_assert(copyBit(0b00001101, 1, 0) == 0b00001111);
 static_assert(moveBit(0b00001101, 1, 0) == 0b00001110);
-static_assert((0b00001111 ^ (1u << 0)) == 0b00001110);
+static_assert(moveBit(0b00001100, 1, 0) == 0b00001100);  // source bit 0 stays 0
+// Ordering pins: the d-pad Right must reach X before the stick pass rewrites bit 14.
+static_assert(remapVideoButtons(HidNpadButton_Right) == HidNpadButton_X);
+static_assert(remapMenuButtons(HidNpadButton_Right) == HidNpadButton_X);
+// Copy-vs-move pins: the menu keeps the stick source bit, playback clears it.
+static_assert(remapMenuButtons(HidNpadButton_StickLDown)
+              == (HidNpadButton_Right | HidNpadButton_StickLDown));
+static_assert(remapVideoButtons(HidNpadButton_StickLDown) == HidNpadButton_Right);
 
 int menu_loop(sw::Renderer &renderer, sw::Context &context) {
     renderer.switch_presentation_mode(false);
@@ -263,23 +297,9 @@ int menu_loop(sw::Renderer &renderer, sw::Context &context) {
 
         if (HidNpadJoyHoldType_Horizontal == holdType)
         {
-#define REMAP_BUTTON(orig, dest) do { \
-    constexpr auto bitl_rev = [](unsigned long x){ return std::countr_zero(x); };  \
-    g_pad.buttons_cur = copyBit(g_pad.buttons_cur, bitl_rev(dest), bitl_rev(orig)); \
-    g_pad.buttons_old = copyBit(g_pad.buttons_old, bitl_rev(dest), bitl_rev(orig)); \
-} while (false);
             // Remap DPad buttons by "270 degrees rotation"
-            // g_pad.buttons_cur = swapBits(swapBits(swapBits(g_pad.buttons_cur, 12, 13), 14, 15), 13, 15);
-            // g_pad.buttons_old = swapBits(swapBits(swapBits(g_pad.buttons_old, 12, 13), 14, 15), 13, 15);
-            REMAP_BUTTON(HidNpadButton_Right, HidNpadButton_X);
-            REMAP_BUTTON(HidNpadButton_Down, HidNpadButton_A);
-            REMAP_BUTTON(HidNpadButton_Left, HidNpadButton_B);
-            REMAP_BUTTON(HidNpadButton_Up, HidNpadButton_Y);
-            REMAP_BUTTON(HidNpadButton_StickLRight, HidNpadButton_Up);
-            REMAP_BUTTON(HidNpadButton_StickLDown, HidNpadButton_Right);
-            REMAP_BUTTON(HidNpadButton_StickLLeft, HidNpadButton_Down);
-            REMAP_BUTTON(HidNpadButton_StickLUp, HidNpadButton_Left);
-#undef REMAP_BUTTON
+            g_pad.buttons_cur = remapMenuButtons(g_pad.buttons_cur);
+            g_pad.buttons_old = remapMenuButtons(g_pad.buttons_old);
         }
 
         auto has_touches = hidGetTouchScreenStates(&g_touch_state, 1);
@@ -366,6 +386,7 @@ int video_loop(sw::Renderer &renderer, sw::Context &context) {
         renderer.switch_presentation_mode(false);
 
     bool old_ui_visible = false, want_paused_clear = false;
+    u64 prev_raw_buttons = 0;
     while (!context.want_quit && !context.player_is_idle && !context.last_error) {
         if (!appletMainLoop()) {
             context.want_quit = true;
@@ -389,33 +410,22 @@ int video_loop(sw::Renderer &renderer, sw::Context &context) {
 
         padUpdate(&g_pad);
 
+        // padUpdate shifts the previous frame's already-remapped buttons_cur
+        // into buttons_old. Remapping it a second time would be destructive:
+        // the stick source bits are zero in a remapped value, so moveBit
+        // overwrites the d-pad destination bits with zeros and a held stick
+        // direction never appears in buttons_old - padGetButtonsDown would
+        // then report it as "just pressed" every frame. Remap the saved raw
+        // state into buttons_old exactly once instead.
+        u64 raw_now = g_pad.buttons_cur;
         if (HidNpadJoyHoldType_Horizontal == holdType)
         {
-#define REMAP_BUTTON(orig, dest) do { \
-constexpr auto bitl_rev = [](unsigned long x){ return std::countr_zero(x); };  \
-g_pad.buttons_cur = moveBit(g_pad.buttons_cur, bitl_rev(dest), bitl_rev(orig)); \
-g_pad.buttons_old = moveBit(g_pad.buttons_old, bitl_rev(dest), bitl_rev(orig)); \
-} while (false);
-#define REMAP_BUTTON_RETAIN(orig, dest) do { \
-constexpr auto bitl_rev = [](unsigned long x){ return std::countr_zero(x); };  \
-g_pad.buttons_cur = copyBit(g_pad.buttons_cur, bitl_rev(dest), bitl_rev(orig)); \
-g_pad.buttons_old = copyBit(g_pad.buttons_old, bitl_rev(dest), bitl_rev(orig)); \
-} while (false);
-            REMAP_BUTTON(HidNpadButton_Left, HidNpadButton_B);
-            REMAP_BUTTON(HidNpadButton_Right, HidNpadButton_X);
-            REMAP_BUTTON(HidNpadButton_Up, HidNpadButton_Y);
-            REMAP_BUTTON(HidNpadButton_Down, HidNpadButton_A);
-            REMAP_BUTTON(HidNpadButton_StickLUp, HidNpadButton_Left);
-            REMAP_BUTTON(HidNpadButton_StickLDown, HidNpadButton_Right);
-            REMAP_BUTTON(HidNpadButton_StickLRight, HidNpadButton_Up);
-            REMAP_BUTTON(HidNpadButton_StickLLeft, HidNpadButton_Down);
+            g_pad.buttons_old = remapVideoButtons(prev_raw_buttons);
+            g_pad.buttons_cur = remapVideoButtons(raw_now);
             g_pad.sticks[0].y = std::exchange(g_pad.sticks[0].x, -g_pad.sticks[0].y);
             g_pad.sticks[0].y = 0;
-            REMAP_BUTTON(HidNpadButton_LeftSL, HidNpadButton_ZL);
-            REMAP_BUTTON(HidNpadButton_LeftSR, HidNpadButton_ZR);
-#undef REMAP_BUTTON
-#undef REMAP_BUTTON_RETAIN
         }
+        prev_raw_buttons = raw_now;
 
         auto has_touches = hidGetTouchScreenStates(&g_touch_state, 1);
         ImGui::nx::newFrame(&g_pad, has_touches ? &g_touch_state : nullptr);
