@@ -700,7 +700,7 @@ void SeekBar::render() {
 }
 
 PlayerMenu::PlayerMenu(Renderer &renderer, Context &context, LibmpvController &lmpv):
-        Widget(renderer), lmpv(lmpv), context(context), explorer(renderer, context), playlist{context.shuffle_playlist} {
+        Widget(renderer), lmpv(lmpv), context(context), explorer(renderer, context), playlist{.shuffle = context.shuffle_playlist} {
     this->lmpv.observe_property("track-list", MPV_FORMAT_NODE, nullptr, +[](void *user, mpv_event_property *prop) {
         auto *self   = static_cast<PlayerMenu *>(user);
         auto *node   = static_cast<mpv_node *>(prop->data);
@@ -1136,7 +1136,7 @@ std::size_t PlayerMenu::renderPlaylist()
     {
         std::vector<int> tmp;
         for (auto [index, value] : playlist.entries | std::views::enumerate | std::views::filter([&](const auto& p) {
-                                return filter.PassFilter(std::get<1>(p).name.c_str(), &std::get<1>(p).name.back()); }))
+                                return filter.PassFilter(std::get<1>(p).name.data(), std::get<1>(p).name.data() + std::get<1>(p).name.size()); }))
         {
             tmp.push_back(index);
         }
@@ -1419,8 +1419,13 @@ void PlayerMenu::render() {
 
         ImGui::SameLine(275.f);
 
-        if (!ImGui::Checkbox("Playlist shuffle", &this->playlist.shuffle)) {
+        bool enable_playlist_shuffle = this->playlist.shuffle;
+        ImGui::Checkbox("Playlist shuffle", &enable_playlist_shuffle);
+
+        if (this->playlist.shuffle != std::exchange(this->playlist.shuffle, enable_playlist_shuffle))
+        {
             this->playlist.history.clear();
+            context.write_to_file();
         }
 
         ImGui::SeparatorText("Other");
