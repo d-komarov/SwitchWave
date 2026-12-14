@@ -63,6 +63,7 @@ class Context {
         bool disable_screensaver        = true;
         bool override_screenshot_button = false;
         bool quit_to_home_menu          = false;
+        bool shuffle_playlist           = false;
 
         std::size_t history_size = 50;
         std::string cur_path;

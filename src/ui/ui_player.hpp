@@ -68,15 +68,15 @@ struct MpvPlaylist
     struct PlaylistEntryInfo
     {
         std::string name;
-        std::int64_t id;
-        bool playing;
+        std::int64_t id = {};
+        bool playing = false;
     };
 
+    bool &shuffle;
+    bool force_scroll_to_selected = true;
+    std::int64_t playlist_selection_index = {};
     std::vector<PlaylistEntryInfo> entries;
     std::vector<std::int64_t> history;
-    bool shuffle = false;
-    std::int64_t playlist_selection_index = {};
-    bool force_scroll_to_selected = true;
 
     void next(LibmpvController &lmpv)
     {
@@ -392,8 +392,6 @@ class PlayerMenu final: public Widget {
 
         std::vector<PassInfo> passes_info;
 
-        MpvPlaylist playlist;
-
         char *file_format = nullptr, *video_codec = nullptr, *audio_codec = nullptr,
             *hwdec_current = nullptr, *hwdec_interop = nullptr;
         std::string video_pixfmt, video_hw_pixfmt, video_colorspace, video_color_range, video_gamma,
@@ -451,10 +449,12 @@ class PlayerMenu final: public Widget {
         Context          &context;
         Explorer         explorer;
 
+    public:
+        MpvPlaylist      playlist;
+
+    private:
         std::chrono::system_clock::time_point last_stats_update;
-
         std::int64_t playlist_selection_id = 0;
-
         int perf_plot_is_pie = false;
         int perf_plot_pie_type = 0;
 

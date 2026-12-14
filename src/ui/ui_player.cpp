@@ -700,7 +700,7 @@ void SeekBar::render() {
 }
 
 PlayerMenu::PlayerMenu(Renderer &renderer, Context &context, LibmpvController &lmpv):
-        Widget(renderer), lmpv(lmpv), context(context), explorer(renderer, context) {
+        Widget(renderer), lmpv(lmpv), context(context), explorer(renderer, context), playlist{context.shuffle_playlist} {
     this->lmpv.observe_property("track-list", MPV_FORMAT_NODE, nullptr, +[](void *user, mpv_event_property *prop) {
         auto *self   = static_cast<PlayerMenu *>(user);
         auto *node   = static_cast<mpv_node *>(prop->data);
